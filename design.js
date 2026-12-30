@@ -75,7 +75,7 @@
 
   function newDraft() {
     draftSeq += 1;
-    return { key: "d" + draftSeq, content: "", plan: false, calc: false, done: false, rev: 0, deal: false, reason: "", designer: "", sales: "",
+    return { key: "d" + draftSeq, year: new Intl.DateTimeFormat("en-US", {year:"numeric",timeZone:"Asia/Taipei"}).format(new Date()), content: "", plan: false, calc: false, done: false, rev: 0, deal: false, reason: "", designer: "", sales: "",
       heavy: false, light: false, standard: false, sysform: false };
   }
 
@@ -491,9 +491,10 @@
     if (opts.caseMeta) {
       const grid = document.createElement("div");
       grid.className = "case-meta-grid";
-      META.forEach(m => {
+      META.filter(m => m.k !== "year").forEach(m => {
         const label = document.createElement("label");
         label.textContent = m.label;
+        if (m.k === "customer") label.classList.add("case-meta-full");
         const input = document.createElement(m.k === "department" ? "select" : "input");
         if (m.k === "department") {
           ["", "內銷", "外銷"].forEach(v => {
