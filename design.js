@@ -13,16 +13,28 @@
   const PLAN = "待規劃案件";
   const QTY = "待計算數量案件";
   const DONE_TAB = "已完成";
+  const HISTORY = "歷史案件";
+  const SEARCH = "客戶查詢";
+  const META = [
+    { k: "caseNo", col: "case_no", label: "案件編號" },
+    { k: "department", col: "department", label: "內外銷" },
+    { k: "customer", col: "customer_name", label: "客戶名稱" },
+    { k: "year", col: "case_year", label: "年度" },
+  ];
   const EDIT_TABS = [PLAN, QTY];
   const TITLES = {
     [PLAN]: "待規劃案件",
     [QTY]: "待計算數量案件",
     [DONE_TAB]: "已完成",
+    [HISTORY]: HISTORY,
+    [SEARCH]: SEARCH,
   };
   const HINTS = {
     [PLAN]: "每列填一件事；「圖面規劃完成」「計算書完成」兩個都勾並送出後，會移到「已完成」。",
     [QTY]: "每列填一件事；勾選「已完成」並送出後，會移到「已完成」。",
     [DONE_TAB]: "取消勾選並按「確認送出」，可移回原本的項目。",
+    [HISTORY]: "原始 Excel 案件，保留原始成交及計算書資料；不推定完成狀態。",
+    [SEARCH]: "可查詢歷史案件與現在已儲存的案件。",
   };
   const MAX_LEN = 500;
   const REASON_MAX = 200;
@@ -78,10 +90,22 @@
     el.textContent = "";
   }
 
+  const authPanel = document.getElementById("auth-panel");
+  const authForm = document.getElementById("auth-form");
+  const authMsg = document.getElementById("auth-message");
+  const appMain = document.getElementById("app-main");
+  const appSavebar = document.getElementById("app-savebar");
+  const searchPanel = document.getElementById("customer-search");
+  const queryEl = document.getElementById("customer-query");
+  const yearEl = document.getElementById("customer-year");
+  let searchReturnTab = PLAN;
+  let authorized = false;
+  let authGeneration = 0;
   const cfg = window.APP_CONFIG || {};
   if (!window.supabase || !window.supabase.createClient ||
       !cfg.SUPABASE_URL || !cfg.SUPABASE_PUBLISHABLE_KEY) {
-    showMessage(listMsg, "無法載入 Supabase，請檢查網路或 config.js 後重新整理頁面。", "error");
+    showMessage(authMsg, "尚未完成獨立資料庫設定。請聯絡管理者。", "error");
+    authForm.hidden = true;
     saveBtn.disabled = true;
     reloadBtn.disabled = true;
     addRowBtn.disabled = true;
@@ -89,7 +113,7 @@
   }
 
   const db = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_PUBLISHABLE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    auth: { persistSession: false, autoRefreshToken: true, detectSessionInUrl: false },
   });
 
   function friendlyError(error) {
@@ -97,14 +121,14 @@
     switch (error.code) {
       case "PGRST205":
       case "42P01":
-        return "資料表尚未建立：請在 Supabase SQL Editor 執行 supabase/design_items_all.sql。";
+        return "資料表尚未建立：請在 Supabase SQL Editor 執行 supabase/secure_design_items.sql。";
       case "42703":
       case "PGRST204":
-        return "資料表需要更新：請在 Supabase SQL Editor 執行 supabase/design_items_all.sql。" +
+        return "資料表需要更新：請在 Supabase SQL Editor 執行 supabase/secure_design_items.sql。" +
           (error.message ? "（" + error.message + "）" : "");
       case "23514": return "內容不符合規定（每列 1～500 字、修改次數 0～999、未成交原因最多 200 字、設計人員與業務人員最多 50 字）。";
       case "23502": return "有必填欄位沒有填寫。";
-      case "42501": return "沒有權限，請確認已執行 supabase/design_items_all.sql。";
+      case "42501": return "沒有權限，請確認已執行 supabase/secure_design_items.sql。";
     }
     if (error.message && /fetch|network/i.test(error.message)) {
       return "連線失敗，請檢查網路後再試一次。";
@@ -115,7 +139,7 @@
   // ---------- 分類與變更 ----------
   // 依「已保存」的狀態決定顯示在哪個分頁（勾選後要按送出才會移動）
   function tabOf(it) {
-    return it.done ? DONE_TAB : it.category;
+    return it.historical ? HISTORY : (it.done ? DONE_TAB : it.category);
   }
 
   // 未成交原因、設計人員：空白存成 null
@@ -124,8 +148,16 @@
     return t ? t : null;
   }
 
+  function metaValue(k, v) {
+    if (k === "year") return /^\d{4}$/.test(String(v || "")) ? Number(v) : null;
+    return reasonValue(v);
+  }
+  function metaBody(get) {
+    return Object.fromEntries(META.map(m => [m.col, metaValue(m.k, get(m.k))]));
+  }
   function itemChanged(it) {
-    return it.editContent.trim() !== it.content ||
+    if (it.historical) return false;
+    return META.some(m => metaValue(m.k, it["edit_" + m.col]) !== (it[m.col] ?? null)) || it.editContent.trim() !== it.content ||
       it.editPlan !== it.plan_done || it.editCalc !== it.calc_done || it.editDone !== it.done ||
       it.editRev !== it.revision_count || it.editDeal !== it.deal_closed ||
       reasonValue(it.editReason) !== reasonValue(it.lost_reason) ||
@@ -136,10 +168,10 @@
 
   function draftToRow(tab, d) {
     if (tab === QTY) {
-      return { category: QTY, content: d.content.trim(), done: d.done, plan_done: false, calc_done: false };
+      return { category: QTY, content: d.content.trim(), done: d.done, plan_done: false, calc_done: false, ...metaBody(k => d[k]) };
     }
     return {
-      category: PLAN, content: d.content.trim(), done: d.plan && d.calc, plan_done: d.plan, calc_done: d.calc,
+      ...metaBody(k => d[k]), category: PLAN, content: d.content.trim(), done: d.plan && d.calc, plan_done: d.plan, calc_done: d.calc,
       revision_count: d.rev, deal_closed: d.deal, lost_reason: reasonValue(d.reason),
       designer: reasonValue(d.designer), sales_person: reasonValue(d.sales),
       ...Object.fromEntries(RACKS.map((r) => [r.col, d[r.k]])),
@@ -147,7 +179,7 @@
   }
 
   function updateBody(it) {
-    const body = { content: it.editContent.trim(), plan_done: it.editPlan, calc_done: it.editCalc };
+    const body = { ...metaBody(k => it["edit_" + META.find(m => m.k === k).col]), content: it.editContent.trim(), plan_done: it.editPlan, calc_done: it.editCalc };
     // 待規劃案件的 done 由資料庫依兩個勾選自動判斷；這裡也送一樣的值
     body.done = it.category === PLAN ? it.editPlan && it.editCalc : it.editDone;
     if (it.category === PLAN) {
@@ -177,7 +209,7 @@
   }
 
   function updateCounts() {
-    const counts = { [PLAN]: 0, [QTY]: 0, [DONE_TAB]: 0 };
+    const counts = { [PLAN]: 0, [QTY]: 0, [DONE_TAB]: 0, [HISTORY]: 0 };
     items.forEach((it) => { counts[tabOf(it)] += 1; });
     menuEl.querySelectorAll("[data-count]").forEach((el) => {
       el.textContent = String(counts[el.dataset.count]);
@@ -187,8 +219,8 @@
   // ---------- 統計 ----------
   // 依已保存的資料計算（不含尚未送出的變更）
   function renderStats() {
-    const plan = items.filter((it) => it.category === PLAN);
-    const qty = items.filter((it) => it.category === QTY);
+    const plan = items.filter((it) => !it.historical && it.category === PLAN);
+    const qty = items.filter((it) => !it.historical && it.category === QTY);
     const doneCount = (list) => list.filter((it) => it.done).length;
     statsTotalEl.textContent = String(items.length);
 
@@ -222,6 +254,7 @@
     const unfilledLast = (a, b) => (a[0] === "（未填）") - (b[0] === "（未填）");
 
     const rows = [
+      ["歷史案件", items.filter(it => it.historical).length + " 件", "原始 Excel 記錄，獨立統計"],
       ["待規劃案件", plan.length + " 件", split(plan)],
       ["待計算數量案件", qty.length + " 件", split(qty)],
       ["修改次數總數", revTotal + " 次", ""],
@@ -454,7 +487,35 @@
     li.classList.toggle("checked", opts.isStruck());
     li.classList.toggle("changed", opts.isChanged());
     syncs.forEach((f) => f());
-    li.append(main, checks);
+    li.append(main);
+    if (opts.caseMeta) {
+      const grid = document.createElement("div");
+      grid.className = "case-meta-grid";
+      META.forEach(m => {
+        const label = document.createElement("label");
+        label.textContent = m.label;
+        const input = document.createElement(m.k === "department" ? "select" : "input");
+        if (m.k === "department") {
+          ["", "內銷", "外銷"].forEach(v => {
+            const option = document.createElement("option");
+            option.value = v;
+            option.textContent = v || "未填";
+            input.append(option);
+          });
+        } else {
+          input.type = "text";
+          input.maxLength = m.k === "year" ? 4 : 200;
+          if (m.k === "year") input.inputMode = "numeric";
+          if (m.k === "customer") input.setAttribute("list", "customer-list");
+        }
+        input.value = opts.caseMeta.get(m.k) ?? "";
+        input.addEventListener("input", () => { opts.caseMeta.set(m.k, input.value); refresh(); });
+        label.append(input);
+        grid.append(label);
+      });
+      li.append(grid);
+    }
+    li.append(checks);
     if (extrasEl) li.append(extrasEl);
     return { li, input };
   }
@@ -469,6 +530,7 @@
 
   function draftRow(tab, d) {
     const row = makeRow({
+      caseMeta: { get: k => d[k], set: (k,v) => { d[k]=v; } },
       value: d.content,
       placeholder: "新增一列…",
       checks: tab === QTY
@@ -506,6 +568,7 @@
       ...Object.fromEntries(RACKS.map((r) => [r.k, r.edit])),
     };
     return makeRow({
+      caseMeta: { get: k => it["edit_" + META.find(m => m.k === k).col], set: (k,v) => { it["edit_" + META.find(m => m.k === k).col]=v; } },
       value: it.editContent,
       tag: inDoneTab ? it.category : "",
       meta: inDoneTab && it.done_at ? "完成於 " + timeFmt.format(new Date(it.done_at)) : "",
@@ -519,6 +582,53 @@
     }).li;
   }
 
+  function resultRow(it) {
+    const li = document.createElement("li");
+    li.className = "history-row";
+    const header = document.createElement("h3");
+    header.textContent = it.content || "（工程未填）";
+    const details = document.createElement("dl");
+    details.className = "history-details";
+    const fields = [
+      ["案件編號",it.case_no],["年度",it.case_year],["內外銷",it.department],["客戶",it.customer_name],
+      ["業務",it.sales_person],["設計者",it.designer],["架類", it.historical ? it.source_rack_type : RACKS.filter(r => it[r.col]).map(r => r.label).join("、")],
+      ["成交",it.historical ? it.source_deal_status : (it.deal_closed ? "已成交" : "未勾選")],
+      ["計算書",it.historical ? it.source_calc_book : (it.calc_done ? "完成" : "未勾選")],
+      ["未成交原因",it.lost_reason],["規劃次數",it.historical ? it.planning_count : null],
+      ["分類",tabOf(it)],
+    ];
+    fields.forEach(([k,v]) => {
+      const dt = document.createElement("dt"); dt.textContent=k;
+      const dd = document.createElement("dd"); dd.textContent = v == null || v === "" ? "—" : String(v);
+      details.append(dt,dd);
+    });
+    li.append(header,details);
+    return li;
+  }
+  function searchItems() {
+    const q = queryEl.value.normalize("NFKC").trim().toLocaleLowerCase();
+    return items.filter(it => (!yearEl.value || String(it.case_year) === yearEl.value) &&
+      (!q || [it.customer_name,it.case_no,it.content].some(v => String(v ?? "").normalize("NFKC").toLocaleLowerCase().includes(q))));
+  }
+  function showRecords(records) {
+    addRowBtn.hidden = true;
+    showMessage(listMsg, "共 " + records.length + " 筆案件", "info");
+    records.slice().sort((a,b) => (Number(b.case_year)||0)-(Number(a.case_year)||0) ||
+      String(b.case_no||"").localeCompare(String(a.case_no||""),"zh-TW",{numeric:true}))
+      .forEach(it => listEl.append(resultRow(it)));
+  }
+  function fillSearchOptions() {
+    const old = yearEl.value;
+    yearEl.replaceChildren(new Option("全部年度",""));
+    [...new Set(items.map(it => it.case_year).filter(Boolean))].sort((a,b)=>b-a).forEach(y => yearEl.add(new Option(y,y)));
+    yearEl.value = old;
+    if (yearEl.selectedIndex < 0) yearEl.selectedIndex = 0;
+    const list = document.getElementById("customer-list");
+    list.replaceChildren();
+    [...new Set(items.map(it=>it.customer_name).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh-TW")).forEach(name => {
+      const option = document.createElement("option"); option.value = name; list.append(option);
+    });
+  }
   function render() {
     menuEl.querySelectorAll(".menu-item").forEach((b) => {
       const active = b.dataset.tab === currentTab;
@@ -529,6 +639,10 @@
     hintEl.textContent = HINTS[currentTab];
     listEl.replaceChildren();
 
+    if (currentTab === SEARCH || currentTab === HISTORY) {
+      showRecords(currentTab === SEARCH ? searchItems() : items.filter(it => it.historical));
+      return;
+    }
     if (currentTab === DONE_TAB) {
       addRowBtn.hidden = true;
       const done = items.filter((it) => tabOf(it) === DONE_TAB);
@@ -552,11 +666,14 @@
   // ---------- 資料 ----------
   // keepEdits：保留畫面上尚未送出的修改（用於部分送出失敗時）
   async function load(keepEdits) {
+    if (!authorized) return;
+    const generation = authGeneration;
     const edits = {};
     if (keepEdits) items.filter(itemChanged).forEach((it) => {
       edits[it.id] = {
         editContent: it.editContent, editPlan: it.editPlan, editCalc: it.editCalc, editDone: it.editDone,
         editRev: it.editRev, editDeal: it.editDeal, editReason: it.editReason, editDesigner: it.editDesigner,
+        ...Object.fromEntries(META.map(m => ["edit_" + m.col, it["edit_" + m.col]])),
         editSales: it.editSales, ...Object.fromEntries(RACKS.map((r) => [r.edit, it[r.edit]])),
       };
     });
@@ -564,24 +681,28 @@
     saveBtn.disabled = true;
     showMessage(listMsg, "載入中…", "info");
     try {
-      const { data, error } = await db
-        .from(TABLE)
-        .select("id, created_at, category, content, done, done_at, plan_done, calc_done, revision_count, deal_closed, lost_reason, designer, " +
-          "sales_person, heavy_rack, light_rack, standard_rack, system_form")
-        .order("created_at", { ascending: true })
-        .limit(1000);
-      if (error) throw error;
-      items = (data || []).map((it) => ({
+      const rows = [];
+      for (let start = 0; ; start += 500) {
+        const { data, error } = await db.from(TABLE).select("*").order("created_at",{ascending:true})
+          .order("id",{ascending:true}).range(start,start+499);
+        if (error) throw error;
+        rows.push(...(data || []));
+        if (!data || data.length < 500) break;
+      }
+      if (!authorized || generation !== authGeneration) return;
+      items = rows.map((it) => ({
         ...it,
         editContent: it.content, editPlan: it.plan_done, editCalc: it.calc_done, editDone: it.done,
         editRev: it.revision_count, editDeal: it.deal_closed, editReason: it.lost_reason || "",
         editDesigner: it.designer || "", editSales: it.sales_person || "",
+        ...Object.fromEntries(META.map(m => ["edit_" + m.col, it[m.col] ?? ""])),
         ...Object.fromEntries(RACKS.map((r) => [r.edit, it[r.col]])),
         ...(edits[it.id] || {}),
       }));
       if (!keepEdits) EDIT_TABS.forEach((t) => { drafts[t] = []; });
       updateCounts();
       renderStats();
+      fillSearchOptions();
       render();
       updateSaveStatus();
       saveBtn.disabled = false;
@@ -597,7 +718,7 @@
   }
 
   async function save() {
-    if (saving) return;
+    if (saving || !authorized) return;
     const { inserts, updates } = pendingChanges();
     if (!inserts.length && !updates.length) {
       saveStatus.textContent = "沒有需要送出的變更";
@@ -645,6 +766,7 @@
     const btn = e.target.closest(".menu-item");
     if (!btn) return;
     currentTab = btn.dataset.tab;
+    searchPanel.hidden = true;
     render();
   });
 
@@ -668,6 +790,52 @@
     }
   });
 
-  render();
-  load();
+  document.getElementById("customer-search-btn").addEventListener("click", () => {
+    if (currentTab !== SEARCH) searchReturnTab = currentTab;
+    currentTab = SEARCH; searchPanel.hidden = false; render(); queryEl.focus();
+  });
+  document.getElementById("customer-close").addEventListener("click", () => {
+    searchPanel.hidden = true; currentTab = searchReturnTab; render();
+  });
+  queryEl.addEventListener("input", () => { if (currentTab === SEARCH) render(); });
+  yearEl.addEventListener("change", () => { if (currentTab === SEARCH) render(); });
+
+  function clearSession() {
+    authorized = false;
+    authGeneration++;
+    items = [];
+    EDIT_TABS.forEach(t => { drafts[t] = []; });
+    currentTab = PLAN;
+    searchPanel.hidden = true; queryEl.value = "";
+    updateCounts(); renderStats(); fillSearchOptions(); listEl.replaceChildren();
+    appMain.hidden = true; appSavebar.hidden = true; authPanel.hidden = false;
+  }
+  authForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const btn = document.getElementById("auth-submit");
+    const password = document.getElementById("auth-password");
+    btn.disabled = true;
+    try {
+      const { data, error } = await db.auth.signInWithPassword({
+        email: document.getElementById("auth-email").value.trim(), password: password.value
+      });
+      if (error || !data.user) throw new Error("登入失敗，請確認帳號密碼。");
+      const member = await db.from("design_app_members").select("user_id").eq("user_id",data.user.id).maybeSingle();
+      if (member.error || !member.data) {
+        await db.auth.signOut(); throw new Error("此帳號尚未取得設計部使用權限。");
+      }
+      hideMessage(authMsg);
+      authPanel.hidden = true; appMain.hidden = false; appSavebar.hidden = false;
+      authorized = true; authGeneration++;
+      currentTab = PLAN; render(); await load();
+    } catch (error) { clearSession(); showMessage(authMsg,error.message || "無法登入。","error"); }
+    finally { btn.disabled = false; password.value = ""; }
+  });
+  document.getElementById("signout-btn").addEventListener("click", async () => {
+    if (saving) return;
+    const {inserts,updates} = pendingChanges();
+    if ((inserts.length || updates.length) && !window.confirm("登出將捨棄尚未儲存的變更，確定嗎？")) return;
+    clearSession(); await db.auth.signOut();
+  });
 })();
+
