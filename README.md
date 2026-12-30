@@ -1,17 +1,18 @@
-# 設計部待辦
+# 設計部待辦（獨立資料庫版本）
 
-設計部的待辦清單網頁（可安裝成 App），資料存在 Supabase。
+網址：https://k4h7nmt6z4-prog.github.io/1110/
 
-- 網址：https://sanping1225.github.io/1110/
-- 項目：待規劃案件、待計算數量案件、已完成
-- 待規劃案件每列：圖面規劃完成、計算書完成、修改次數、已成交、未成交原因、設計人員、業務人員、架型（重型架／輕型架／標準架／系統模）
-- 頁面下方有統計：設計案件總數、修改次數總數、設計人員案量、個別業務成交數量、成交率
+- 保留待規劃、待計算數量、已完成的既有流程。
+- 新增案件編號、內外銷、客戶名稱、年度及「找客戶」跨分類查詢。
+- 歷史案件唯讀、獨立統計，保留 Excel 原始狀態。不將歷史紀錄推定為待辦或已完成。
 
-## 檔案
+## 安全部署（僅限新建的 Supabase 專案）
 
-- `index.html`、`design.js`、`style.css`：網頁本身（`design.html` 只是把舊網址轉到首頁）
-- `config.js`：Supabase 網址與 publishable key（公開金鑰）
-- `manifest.webmanifest`、`sw.js`、`pwa.js`、`icons/`：安裝成 App 與離線開啟
-- `supabase/design_items_all.sql`：建立或更新資料表，整份貼到 Supabase SQL Editor 執行即可（可重複執行、不刪資料）
-- `supabase/design_items*.sql`：各版本的更新檔（已合併在 `design_items_all.sql`）
-- `supabase/drop_repair_requests.sql`：（選用）刪除舊的報修資料表
+1. 建立獨立專案，**不要連接舊資料庫**。
+2. SQL Editor 執行 `supabase/secure_design_items.sql`。僅可於空白新專案執行。
+3. 關閉公開使用者註冊；從 Authentication 建立使用者，並依 SQL 檔末尾註解將使用者加入允許名單。
+4. 在新專案 SQL Editor 執行另外保存的私人歷史資料匯入 SQL；不得將資料檔置於公開儲存庫。
+5. 在 `config.js` 填寫新專案 URL 與 publishable key；嚴禁使用 service_role 或資料庫密碼。
+6. 驗證未登入無法讀取資料、已授權帳號可登入及查詢，確認歷史案件件數。確認後才合併至 main 並發布 GitHub Pages。
+
+舊版 `supabase/design_items_all.sql` 與其他早期 SQL 為舊版遷移檔，不可在新專案執行。
