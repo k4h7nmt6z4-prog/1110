@@ -6,7 +6,7 @@
 //   - CDN 上固定版本的 supabase-js：先用快取（檔案不會變）。
 //   - Supabase 資料 API：一律不快取，永遠向伺服器讀寫。
 // 修改本站檔案後不需要改這裡；只有要強制清除舊快取時才把版本號加一。
-const CACHE = "design-app-v3";
+const CACHE = "design-app-v4";
 
 const APP_SHELL = [
   "./",
@@ -81,3 +81,4 @@ self.addEventListener("fetch", (event) => {
   }
   // 其他（例如 Supabase API）不攔截，直接連線
 });
+
