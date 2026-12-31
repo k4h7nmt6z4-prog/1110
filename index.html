@@ -542,8 +542,8 @@ button.stepper {
     [SEARCH]: SEARCH,
   };
   const HINTS = {
-    [PLAN]: "新增時自動產生案件編號。每列填一件事；「圖面規劃完成」「計算書完成」兩個都勾並下載後，會移到「已完成」。",
-    [QTY]: "新增時自動產生案件編號。每列填一件事；勾選「已完成」並下載後，會移到「已完成」。",
+    [PLAN]: "新案件由 2875 起自動接續純數字編號。每列填一件事；「圖面規劃完成」「計算書完成」兩個都勾並下載後，會移到「已完成」。",
+    [QTY]: "新案件由 2875 起自動接續純數字編號。每列填一件事；勾選「已完成」並下載後，會移到「已完成」。",
     [DONE_TAB]: "取消勾選並按「套用並下載 Excel」，可移回原本的項目。",
     [HISTORY]: "歷史案件可查詢，並納入人員、架型與成交統計；保留原始欄位，不推定完成狀態。",
     [SEARCH]: "可查詢歷史案件與現在已儲存的案件。",
@@ -585,34 +585,19 @@ button.stepper {
   let currentTab = PLAN;
   let saving = false;
 
-  // 優先延續匯入檔案的單一編號格式；混合或無法辨識時使用台灣年度流水號。
+  // 2874（含）以前均為既有案件，新案件固定從 2875 起，以純數字接續，不因年度切換重置。
+  const FIRST_NEW_CASE_NO=2875n;
   const caseKey=value=>String(value??"").normalize("NFKC").trim().toUpperCase();
-  const currentCaseYear=()=>new Intl.DateTimeFormat("en",{year:"numeric",timeZone:"Asia/Taipei"}).format(new Date());
-  function nextCaseNumber(savedNumbers,reservedNumbers=[],year=currentCaseYear()) {
-    const saved=savedNumbers.map(caseKey).filter(Boolean);
-    const used=new Set([...saved,...reservedNumbers.map(caseKey).filter(Boolean)]);
-    const parts=saved.map(id=>id.match(/^(.*?)([0-9]+)$/));
-    let prefix=String(year)+"-",width=4;
-    const annual=saved.map(id=>id.match(/^([12][0-9]{3})([-_/])([0-9]+)$/));
-    if(annual.length&&annual.every(Boolean)&&annual.every(m=>m[2]===annual[0][2])){
-      prefix=String(year)+annual[0][2];
-      width=Math.max(...annual.map(m=>m[3].length));
-    }else if(parts.length&&parts.every(Boolean)&&parts.every(m=>m[1]===parts[0][1])){
-      prefix=parts[0][1];
-      width=Math.max(...parts.map(m=>m[2].length));
-    }
-    // 只依相同字首的完整流水號計算；歷史案件、已完成案件與其他分頁草稿均列入避重。
-    let greatest=0n;
+  function nextCaseNumber(savedNumbers,reservedNumbers=[]) {
+    const used=new Set([...savedNumbers,...reservedNumbers].map(caseKey).filter(Boolean));
+    let greatest=FIRST_NEW_CASE_NO-1n;
     for(const id of used){
-      if(!id.startsWith(prefix))continue;
-      const tail=id.slice(prefix.length);
-      if(!/^[0-9]+$/.test(tail))continue;
-      const n=BigInt(tail);
+      // 舊案件可能有不同格式；只延續純數字案件編號，不修改任何既有編號。
+      if(!/^[0-9]+$/.test(id))continue;
+      const n=BigInt(id);
       if(n>greatest)greatest=n;
     }
-    let candidate;
-    do{greatest++;candidate=prefix+greatest.toString().padStart(width,"0");}while(used.has(caseKey(candidate)));
-    return candidate;
+    return (greatest+1n).toString();
   }
   function allocateDraftCaseNo() {
     const original=items.map(it=>it.case_no);
@@ -1107,7 +1092,7 @@ button.stepper {
             input.readOnly=true;
             input.setAttribute("aria-label","案件編號（自動）");
             input.className="auto-case-no";
-            input.title="依現有案件編號自動編列";
+            input.title="由 2875 起接續案件流水號";
           }
         }
         input.value = opts.caseMeta.get(m.k) ?? "";
@@ -1640,7 +1625,7 @@ button.stepper {
       ["設計部 Excel 版使用方式"],["因為這個 App 不連接資料庫，修改後請下載 Excel。"],
       ["下次開啟 App 時，匯入這份檔案即可繼續使用。"],
       ["請勿改動「設計部案件」的欄位標題，以保留全部狀態。"],
-      ["新增案件將自動取得案件編號；重新匯入最新版 Excel 可接續流水號。"],
+      ["新案件由 2875 起自動接續純數字編號；2874（含）以前的編號保持原樣。重新匯入最新版 Excel 可接續流水號。"],
       ["原始欄位資料保留來源值，原始工作簿的公式、排版及其他工作表請另外保留。"],
       ["歷史案件列可查詢並納入人員與架型統計，新增及編輯請於待辦分類中操作。"]
     ]);
