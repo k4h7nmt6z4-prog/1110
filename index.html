@@ -525,7 +525,7 @@ button.stepper {
     [PLAN]: "每列填一件事；「圖面規劃完成」「計算書完成」兩個都勾並下載後，會移到「已完成」。",
     [QTY]: "每列填一件事；勾選「已完成」並下載後，會移到「已完成」。",
     [DONE_TAB]: "取消勾選並按「套用並下載 Excel」，可移回原本的項目。",
-    [HISTORY]: "歷史案件，保留原始成交及計算書欄位；不推定完成狀態。",
+    [HISTORY]: "歷史案件可查詢，並納入人員、架型與成交統計；保留原始欄位，不推定完成狀態。",
     [SEARCH]: "可查詢歷史案件與現在已儲存的案件。",
   };
   const MAX_LEN = 500;
@@ -538,7 +538,7 @@ button.stepper {
     { k: "heavy", col: "heavy_rack", edit: "editHeavy", label: "重型架" },
     { k: "light", col: "light_rack", edit: "editLight", label: "輕型架" },
     { k: "standard", col: "standard_rack", edit: "editStandard", label: "標準架" },
-    { k: "sysform", col: "system_form", edit: "editSysform", label: "系統模" },
+    { k: "sysform", col: "system_form", edit: "editSysform", label: "模板／系統模" },
   ];
 
   const menuEl = document.getElementById("menu");
@@ -693,63 +693,69 @@ button.stepper {
 
   // ---------- 統計 ----------
   // 依已保存的資料計算（不含尚未套用的變更）
-  function renderStats() {
-    const plan = items.filter((it) => !it.historical && it.category === PLAN);
-    const qty = items.filter((it) => !it.historical && it.category === QTY);
-    const doneCount = (list) => list.filter((it) => it.done).length;
-    statsTotalEl.textContent = String(items.length);
+  function rackFlags(rack) {
+    const value=String(rack??"").normalize("NFKC");
+    return {
+      heavy_rack:/重型|heavy/i.test(value),
+      light_rack:/輕型|light/i.test(value),
+      standard_rack:/標準|standard/i.test(value),
+      system_form:/模板|系統模|formwork/i.test(value)
+    };
+  }
 
-    // 每列：[名稱, 件數, 補充說明]
-    const split = (list) => "進行中 " + (list.length - doneCount(list)) + "・已完成 " + doneCount(list);
-    const revOf = (it) => Number(it.revision_count) || 0;
-    const revTotal = plan.reduce((sum, it) => sum + revOf(it), 0);
-
-    // 依設計人員統計：件數、修改次數
-    const byDesigner = new Map();
-    plan.forEach((it) => {
-      const name = (it.designer || "").trim() || "（未填）";
-      const cur = byDesigner.get(name) || { count: 0, rev: 0 };
-      cur.count += 1;
-      cur.rev += revOf(it);
-      byDesigner.set(name, cur);
-    });
-    const assigned = plan.length - (byDesigner.has("（未填）") ? byDesigner.get("（未填）").count : 0);
-
-    // 依業務人員統計：負責件數、成交件數
-    const bySales = new Map();
-    plan.forEach((it) => {
-      const name = (it.sales_person || "").trim() || "（未填）";
-      const cur = bySales.get(name) || { count: 0, closed: 0 };
-      cur.count += 1;
-      if (it.deal_closed) cur.closed += 1;
-      bySales.set(name, cur);
-    });
-    const closedTotal = plan.filter((it) => it.deal_closed).length;
-    const pct = (a, b) => (b ? (Math.round((a / b) * 1000) / 10) + "%" : "—");
-    const unfilledLast = (a, b) => (a[0] === "（未填）") - (b[0] === "（未填）");
-
-    const rows = [
-      ["歷史案件", items.filter(it => it.historical).length + " 件", "歷史記錄，獨立統計"],
-      ["待規劃案件", plan.length + " 件", split(plan)],
-      ["待計算數量案件", qty.length + " 件", split(qty)],
-      ["修改次數總數", revTotal + " 次", ""],
-      ["設計人員案量總數", assigned + " 件", "已填設計人員的待規劃案件"],
+  function summarizeStats(records) {
+    const plan=records.filter(it=>!it.historical && it.category===PLAN);
+    const qty=records.filter(it=>!it.historical && it.category===QTY);
+    const history=records.filter(it=>it.historical);
+    const doneCount=list=>list.filter(it=>it.done).length;
+    const split=list=>"進行中 "+(list.length-doneCount(list))+"・已完成 "+doneCount(list);
+    const revOf=it=>Number(it.revision_count)||0;
+    const revTotal=records.reduce((sum,it)=>sum+revOf(it),0);
+    const nameOf=value=>String(value??"").trim()||"（未填）";
+    const byDesigner=new Map(), bySales=new Map();
+    const rackCounts=Object.fromEntries(RACKS.map(r=>[r.col,0]));
+    let unknownRacks=0,closedTotal=0,unknownDeal=0;
+    for(const it of records) {
+      const designer=nameOf(it.designer), sales=nameOf(it.sales_person);
+      const d=byDesigner.get(designer)||{count:0,rev:0};
+      d.count++; d.rev+=revOf(it); byDesigner.set(designer,d);
+      const sold=it.historical?truth(it.source_deal_status):!!it.deal_closed;
+      const unknown=it.historical&&!sold&&!["0","false","n","no","否","無","未成交","不成交","未得標","未成案"].includes(norm(it.source_deal_status));
+      const b=bySales.get(sales)||{count:0,closed:0,unknown:0};
+      b.count++; if(sold){b.closed++;closedTotal++;} if(unknown){b.unknown++;unknownDeal++;} bySales.set(sales,b);
+      const inferred=it.historical?rackFlags(it.source_rack_type):{};
+      let matched=false;
+      for(const r of RACKS) {
+        if(it[r.col]||inferred[r.col]) {rackCounts[r.col]++;matched=true;}
+      }
+      if(!matched) unknownRacks++;
+    }
+    const assigned=records.length-(byDesigner.get("（未填）")?.count||0);
+    const pct=(a,b)=>b?(Math.round(a/b*1000)/10)+"%":"—";
+    const unfilledLast=(a,b)=>(a[0]==="（未填）")-(b[0]==="（未填）");
+    const sortCount=(a,b)=>unfilledLast(a,b)||b[1].count-a[1].count||a[0].localeCompare(b[0],"zh-Hant");
+    const rows=[
+      ["歷史案件",history.length+" 件","已納入下方人員、架型及成交統計"],
+      ["待規劃案件",plan.length+" 件",split(plan)],
+      ["待計算數量案件",qty.length+" 件",split(qty)],
+      ["修改次數總數",revTotal+" 次","歷史案件與新案件合計"],
+      ["設計人員案量總數",assigned+" 件","已填設計人員（含歷史案件）"],
     ];
-    [...byDesigner.entries()]
-      // 件數多的在前；「（未填）」固定放最後
-      .sort((a, b) => unfilledLast(a, b) || b[1].count - a[1].count || a[0].localeCompare(b[0], "zh-Hant"))
-      .forEach(([name, d]) => rows.push(["設計人員：" + name, d.count + " 件", "修改 " + d.rev + " 次"]));
+    [...byDesigner.entries()].sort(sortCount).forEach(([name,d])=>
+      rows.push(["設計人員："+name,d.count+" 件","修改 "+d.rev+" 次"]));
+    rows.push(["業務人員案量總數",(records.length-(bySales.get("（未填）")?.count||0))+" 件","已填業務人員（含歷史案件）"]);
+    [...bySales.entries()].sort(sortCount).forEach(([name,d])=>
+      rows.push(["業務："+name,d.count+" 件","成交 "+d.closed+" 件・成交率 "+pct(d.closed,d.count)+(d.unknown?"・歷史成交未確認 "+d.unknown+" 件":"")]));
+    rows.push(["架型統計",records.length+" 件","可複選，同一案件可能計入不同架型"]);
+    for(const r of RACKS)rows.push([r.label,rackCounts[r.col]+" 件",""]);
+    rows.push(["未填／未辨識架型",unknownRacks+" 件","請確認原始架類或匯入欄位"]);
+    rows.push(["成交率",pct(closedTotal,records.length),"已成交 "+closedTotal+" 件／全部案件 "+records.length+" 件"+(unknownDeal?"・歷史成交未確認 "+unknownDeal+" 件":""),"rate"]);
+    return {rows,byDesigner,bySales,rackCounts,unknownRacks,closedTotal,unknownDeal};
+  }
 
-    // 個別業務成交案件數量（成交多的在前）
-    [...bySales.entries()]
-      .sort((a, b) => unfilledLast(a, b) || b[1].closed - a[1].closed || b[1].count - a[1].count ||
-        a[0].localeCompare(b[0], "zh-Hant"))
-      .forEach(([name, d]) => rows.push([
-        "業務：" + name, "成交 " + d.closed + " 件", "負責 " + d.count + " 件・成交率 " + pct(d.closed, d.count),
-      ]));
-
-    // 成交率（放最下面）
-    rows.push(["成交率", pct(closedTotal, plan.length), "已成交 " + closedTotal + " 件／待規劃案件 " + plan.length + " 件", "rate"]);
+  function renderStats() {
+    statsTotalEl.textContent=String(items.length);
+    const {rows,byDesigner,bySales}=summarizeStats(items);
 
     statsListEl.replaceChildren();
     rows.forEach(([k, v, sub, cls]) => {
@@ -1066,7 +1072,7 @@ button.stepper {
     details.className = "history-details";
     const fields = [
       ["案件編號",it.case_no],["內外銷",it.department],["客戶",it.customer_name],
-      ["業務",it.sales_person],["設計者",it.designer],["架類", it.historical ? it.source_rack_type : RACKS.filter(r => it[r.col]).map(r => r.label).join("、")],
+      ["業務",it.sales_person],["設計者",it.designer],["架類", (it.historical && it.source_rack_type) || RACKS.filter(r => it[r.col]).map(r => r.label).join("、")],
       ["成交",it.historical ? it.source_deal_status : (it.deal_closed ? "已成交" : "未勾選")],
       ["計算書",it.historical ? it.source_calc_book : (it.calc_done ? "完成" : "未勾選")],
       ["未成交原因",it.lost_reason],["規劃次數",it.historical ? it.planning_count : null],
@@ -1226,7 +1232,11 @@ button.stepper {
     ["department","內外銷",["內外銷","內／外銷","內/外銷","內銷外銷","內外","部門","銷售別"]],
     ["designer","設計人員",["設計人員","設計者","設計師","繪圖人員","設計","規劃人員","繪圖者"]],
     ["sales_person","業務人員",["業務人員","業務","業務員","業務姓名","負責業務"]],
-    ["source_rack_type","架類",["原始架類","架類","架型","架種","架體種類","產品類別","架體"]],
+    ["source_rack_type","架類",["原始架類","架類","架型","架種","架別","架類別","架體種類","產品類別","架體","類型"]],
+    ["heavy_rack","重型架（獨立欄）",["重型架","重型","Heavy Rack"]],
+    ["light_rack","輕型架（獨立欄）",["輕型架","輕型","Light Rack"]],
+    ["standard_rack","標準架（獨立欄）",["標準架","標準"]],
+    ["system_form","模板／系統模（獨立欄）",["模板","模板工程","系統模","系統模板","模板／系統模","Formwork"]],
     ["source_deal_status","成交狀態",["原始成交狀態","成交情形","成交狀態","是否成交","已成交","成交"]],
     ["source_calc_book","計算書",["原始計算書","計算書","計算書完成","有無計算書","計算書狀態"]],
     ["planning_count","規劃次數",["原始規劃次數","規劃次數","規劃件數"]],
@@ -1250,7 +1260,8 @@ button.stepper {
   let mapControls = {};
   const clean = v => String(v ?? "").trim();
   const norm = v => clean(v).normalize("NFKC").toLowerCase().replace(/[\s　／/()（）:：_\-、]/g,"");
-  const truth = v => ["1","true","y","yes","ok","v","✓","✔","是","有","完成","已完成","已成交","成交","●","○"].includes(norm(v));
+  const truth = v => ["1","true","y","yes","ok","v","✓","✔","√","☑","是","有","勾選","完成","已完成","已成交","成交","●","○"].includes(norm(v));
+  const rackIndicator=v=>truth(v)||(/^\d+(\.\d+)?$/.test(clean(v))&&Number(v)>0);
   const intValue = v => /^\d+$/.test(clean(v)) ? Math.min(999,Number(v)) : 0;
   function existingColumn(headers, aliases) {
     const normalized = headers.map(norm);
@@ -1321,8 +1332,7 @@ button.stepper {
       planning_count:get("planning_count")?intValue(get("planning_count")):null,
       revision_count:intValue(get("revision_count")), lost_reason:get("lost_reason")||null,
       source_row:rowNumber, source_sheet:sheetName, source_extra:original,
-      heavy_rack:/重型|heavy/i.test(rack), light_rack:/輕型|light/i.test(rack),
-      standard_rack:/標準|standard/i.test(rack), system_form:/模板|系統模|formwork/i.test(rack)
+      ...Object.fromEntries(RACKS.map(r=>[r.col,rackFlags(rack)[r.col]||rackIndicator(get(r.col))||rackFlags(get(r.col))[r.col]]))
     });
     // 歷史資料保留原樣，不推定是否已完成或成交；可編輯資料才按明確狀態欄位設勾選。
     if(!historical) {
@@ -1409,7 +1419,13 @@ button.stepper {
     importPanel.hidden=true; workbook=null; sourceMatrix=[]; fileInput.value="";
     await load(false);
     setFileStatus();
-    showMessage(fileMsg,"已匯入 "+rows.length+" 筆案件；略過 "+(input.filter(r=>r.some(v=>clean(v)!=="")).length-rows.length)+" 筆有內容但非案件的列。請下載 Excel 保存。","ok");
+    const importedStats=summarizeStats(rows);
+    const designers=rows.filter(r=>clean(r.designer)).length;
+    const sales=rows.filter(r=>clean(r.sales_person)).length;
+    const rackCount=rows.length-importedStats.unknownRacks;
+    const coverage="欄位辨識：設計人員 "+designers+"/"+rows.length+"、業務 "+sales+"/"+rows.length+"、架型 "+rackCount+"/"+rows.length+" 筆。";
+    const incomplete=designers<rows.length||sales<rows.length||rackCount<rows.length;
+    showMessage(fileMsg,"已匯入 "+rows.length+" 筆案件；略過 "+(input.filter(r=>r.some(v=>clean(v)!=="")).length-rows.length)+" 筆有內容但非案件的列。"+coverage+(incomplete?" 若有缺少，請核對原始 Excel 欄位及空白內容。":"")+" 請下載 Excel 保存。","ok");
   }
   function buildExportMatrix(rows) {
     return [EXPORT_SCHEMA.map(([,label])=>label),...rows.map(row=>EXPORT_SCHEMA.map(([key])=>{
@@ -1431,7 +1447,7 @@ button.stepper {
       ["下次開啟 App 時，匯入這份檔案即可繼續使用。"],
       ["請勿改動「設計部案件」的欄位標題，以保留全部狀態。"],
       ["原始欄位資料保留來源值，原始工作簿的公式、排版及其他工作表請另外保留。"],
-      ["歷史案件列只供查詢，新增及編輯請於待辦分類中操作。"]
+      ["歷史案件列可查詢並納入人員與架型統計，新增及編輯請於待辦分類中操作。"]
     ]);
     instructions["!cols"]=[{wch:85}];
     XLSX.utils.book_append_sheet(book,instructions,"使用說明");
@@ -1528,4 +1544,5 @@ button.stepper {
 </script>
 </body>
 </html>
+
 
