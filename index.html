@@ -402,6 +402,7 @@ button.stepper {
 .item-row.checked .case-meta-grid input[type="text"] { text-decoration:none; }
 
 .case-meta-grid .case-meta-full { grid-column: 1 / -1; }
+.case-meta-grid input.auto-case-no { background:var(--ok-bg); color:var(--ok-text); font-weight:700; cursor:default; }
 
 .preview-banner{background:#fff5d1;color:#56410d;padding:10px 13px;border:1px solid #e8cd73;border-radius:8px;margin:0 0 14px;font-size:.9rem;}
 .excel-notice{background:#e8f4ec;color:#1c5b36;padding:12px 14px;border:1px solid #b4d8c1;border-radius:9px;margin:0 0 12px;font-size:.9rem;}
@@ -541,8 +542,8 @@ button.stepper {
     [SEARCH]: SEARCH,
   };
   const HINTS = {
-    [PLAN]: "每列填一件事；「圖面規劃完成」「計算書完成」兩個都勾並下載後，會移到「已完成」。",
-    [QTY]: "每列填一件事；勾選「已完成」並下載後，會移到「已完成」。",
+    [PLAN]: "新增時自動產生案件編號。每列填一件事；「圖面規劃完成」「計算書完成」兩個都勾並下載後，會移到「已完成」。",
+    [QTY]: "新增時自動產生案件編號。每列填一件事；勾選「已完成」並下載後，會移到「已完成」。",
     [DONE_TAB]: "取消勾選並按「套用並下載 Excel」，可移回原本的項目。",
     [HISTORY]: "歷史案件可查詢，並納入人員、架型與成交統計；保留原始欄位，不推定完成狀態。",
     [SEARCH]: "可查詢歷史案件與現在已儲存的案件。",
@@ -584,9 +585,43 @@ button.stepper {
   let currentTab = PLAN;
   let saving = false;
 
+  // 優先延續匯入檔案的單一編號格式；混合或無法辨識時使用台灣年度流水號。
+  const caseKey=value=>String(value??"").normalize("NFKC").trim().toUpperCase();
+  const currentCaseYear=()=>new Intl.DateTimeFormat("en",{year:"numeric",timeZone:"Asia/Taipei"}).format(new Date());
+  function nextCaseNumber(savedNumbers,reservedNumbers=[],year=currentCaseYear()) {
+    const saved=savedNumbers.map(caseKey).filter(Boolean);
+    const used=new Set([...saved,...reservedNumbers.map(caseKey).filter(Boolean)]);
+    const parts=saved.map(id=>id.match(/^(.*?)([0-9]+)$/));
+    let prefix=String(year)+"-",width=4;
+    const annual=saved.map(id=>id.match(/^([12][0-9]{3})([-_/])([0-9]+)$/));
+    if(annual.length&&annual.every(Boolean)&&annual.every(m=>m[2]===annual[0][2])){
+      prefix=String(year)+annual[0][2];
+      width=Math.max(...annual.map(m=>m[3].length));
+    }else if(parts.length&&parts.every(Boolean)&&parts.every(m=>m[1]===parts[0][1])){
+      prefix=parts[0][1];
+      width=Math.max(...parts.map(m=>m[2].length));
+    }
+    // 只依相同字首的完整流水號計算；歷史案件、已完成案件與其他分頁草稿均列入避重。
+    let greatest=0n;
+    for(const id of used){
+      if(!id.startsWith(prefix))continue;
+      const tail=id.slice(prefix.length);
+      if(!/^[0-9]+$/.test(tail))continue;
+      const n=BigInt(tail);
+      if(n>greatest)greatest=n;
+    }
+    let candidate;
+    do{greatest++;candidate=prefix+greatest.toString().padStart(width,"0");}while(used.has(caseKey(candidate)));
+    return candidate;
+  }
+  function allocateDraftCaseNo() {
+    const original=items.map(it=>it.case_no);
+    const reserved=[...items.map(it=>it.edit_case_no),...EDIT_TABS.flatMap(tab=>drafts[tab].map(d=>d.caseNo))];
+    return nextCaseNumber(original,reserved);
+  }
   function newDraft() {
     draftSeq += 1;
-    return { key: "d" + draftSeq, content: "", plan: false, calc: false, done: false, rev: 0, deal: false, reason: "", designer: "", sales: "",
+    return { key: "d" + draftSeq, caseNo:allocateDraftCaseNo(), content: "", plan: false, calc: false, done: false, rev: 0, deal: false, reason: "", designer: "", sales: "",
       heavy: false, light: false, standard: false, sysform: false };
   }
 
@@ -1054,7 +1089,7 @@ button.stepper {
       grid.className = "case-meta-grid";
       META.forEach(m => {
         const label = document.createElement("label");
-        label.textContent = m.label;
+        label.textContent = m.k === "caseNo" && opts.autoCaseNo ? "案件編號（自動）" : m.label;
         if (m.k === "customer") label.classList.add("case-meta-full");
         const input = document.createElement(m.k === "department" ? "select" : "input");
         if (m.k === "department") {
@@ -1068,6 +1103,12 @@ button.stepper {
           input.type = "text";
           input.maxLength = 200;
           if (m.k === "customer") input.setAttribute("list", "customer-list");
+          if (m.k === "caseNo" && opts.autoCaseNo) {
+            input.readOnly=true;
+            input.setAttribute("aria-label","案件編號（自動）");
+            input.className="auto-case-no";
+            input.title="依現有案件編號自動編列";
+          }
         }
         input.value = opts.caseMeta.get(m.k) ?? "";
         input.addEventListener("input", () => { opts.caseMeta.set(m.k, input.value); refresh(); });
@@ -1091,6 +1132,7 @@ button.stepper {
 
   function draftRow(tab, d) {
     const row = makeRow({
+      autoCaseNo:true,
       caseMeta: { get: k => d[k], set: (k,v) => { d[k]=v; } },
       value: d.content,
       placeholder: "新增一列…",
@@ -1282,7 +1324,12 @@ button.stepper {
         if (index < 0 || next[index].historical) throw Error("歷史記錄不能編輯。");
         next[index] = finish({...next[index], ...updateBody(it)});
       }
-      for (const row of inserts) next.push(finish(rowDefaults(row)));
+      const occupied=new Set(next.map(row=>caseKey(row.case_no)).filter(Boolean));
+      for (const row of inserts) {
+        const id=caseKey(row.case_no);
+        if(!id||occupied.has(id))throw Error("新增案件編號重複或空白："+(row.case_no||"（空白）")+"；請先確認既有案件編號。");
+        occupied.add(id);next.push(finish(rowDefaults(row)));
+      }
       validateCases(next);
       localRows = next; fileDirty = true;
       await load(false); setFileStatus(); return true;
@@ -1593,6 +1640,7 @@ button.stepper {
       ["設計部 Excel 版使用方式"],["因為這個 App 不連接資料庫，修改後請下載 Excel。"],
       ["下次開啟 App 時，匯入這份檔案即可繼續使用。"],
       ["請勿改動「設計部案件」的欄位標題，以保留全部狀態。"],
+      ["新增案件將自動取得案件編號；重新匯入最新版 Excel 可接續流水號。"],
       ["原始欄位資料保留來源值，原始工作簿的公式、排版及其他工作表請另外保留。"],
       ["歷史案件列可查詢並納入人員與架型統計，新增及編輯請於待辦分類中操作。"]
     ]);
