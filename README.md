@@ -1,17 +1,26 @@
-# 設計部待辦
+# 設計部待辦｜Excel 檔案正式版
 
-設計部的待辦清單網頁（可安裝成 App），資料存在 Supabase。
+正式入口：https://k4h7nmt6z4-prog.github.io/1110/
 
-- 網址：https://sanping1225.github.io/1110/
-- 項目：待規劃案件、待計算數量案件、已完成
-- 待規劃案件每列：圖面規劃完成、計算書完成、修改次數、已成交、未成交原因、設計人員、業務人員、架型（重型架／輕型架／標準架／系統模）
-- 頁面下方有統計：設計案件總數、修改次數總數、設計人員案量、個別業務成交數量、成交率
+## 使用方法
+1. 開啟正式入口，不需要建立 Supabase 或登入。
+2. 按「匯入 Excel」，選擇自己的未加密 .xlsx、.xls 或 .csv 檔。
+3. 選工作表、確認標題列及欄位對應，選擇歷史案件或可編輯分類。
+4. 可新增、修改、搜尋客戶、看歷史案件及統計。
+5. 按「套用並下載 Excel」。下次再匯入下載的最新檔案。
+6. 多個工作表可分次匯入，後續使用「追加至目前案件」，避免取代原案件。
 
-## 檔案
+## 資料與限制
+- 不含任何實際公司案件資料，沒有雲端資料庫。使用者的匯入檔案與修改只在瀏覽器本頁記憶體處理。
+- 不會寫入原始檔，也不會背景自動儲存。離開網頁前務必確認新版 Excel 已下載。
+- 多人無法即時同步；使用者各自維護自己的 Excel。
+- 不支援加密的 Excel 開啟檔；請先另存未加密副本供匯入。
+- 初次匯入可自訂欄名對應；其他欄位的顯示值保留於原始欄位資料。匯出是 App 標準格式，並非原工作簿的完整複製，原始公式、版面與其他工作表請自行保留。
+- 預覽頁 /preview/ 維持獨立示範資料模式。
+- Excel 讀寫使用固定版本 SheetJS CE 0.20.3 官方 CDN，網頁不使用資料網路請求（connect-src 'none'）。
+- 先以 322 筆合成案例驗證轉換及回讀；實際加密原始 Excel 必須待使用者提供未加密版本驗證欄位與筆數。
 
-- `index.html`、`design.js`、`style.css`：網頁本身（`design.html` 只是把舊網址轉到首頁）
-- `config.js`：Supabase 網址與 publishable key（公開金鑰）
-- `manifest.webmanifest`、`sw.js`、`pwa.js`、`icons/`：安裝成 App 與離線開啟
-- `supabase/design_items_all.sql`：建立或更新資料表，整份貼到 Supabase SQL Editor 執行即可（可重複執行、不刪資料）
-- `supabase/design_items*.sql`：各版本的更新檔（已合併在 `design_items_all.sql`）
-- `supabase/drop_repair_requests.sql`：（選用）刪除舊的報修資料表
+## 開發測試
+`node tests/excel-roundtrip.test.js`
+
+舊版 Supabase 相關程式碼供歷史紀錄，正式首頁不使用。正式版本的 config.js 已清空原模板資料庫連線設定。
